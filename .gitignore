@@ -1,2 +1,54 @@
+# Virtual environments
 venv/
 .venv/
+env/
+ENV/
+.env
+
+# Python bytecode and caches
+__pycache__/
+*.py[cod]
+*$py.class
+.mypy_cache/
+.pytype/
+.pytest_cache/
+.ruff_cache/
+.pyre/
+
+# Coverage and test reports
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+nosetests.xml
+pytestdebug.log
+
+# Build and packaging artifacts
+build/
+dist/
+*.egg-info/
+*.egg
+pip-wheel-metadata/
+.eggs/
+
+# Type-checker and documentation artifacts
+.dmypy.json
+dmypy.json
+docs/_build/
+
+# Environment and local configuration
+.env
+.env.*
+!.env.example
+
+# IDE and editor settings
+.idea/
+.vscode/
+*.code-workspace
+*.sublime-project
+*.sublime-workspace
+
+# Operating-system files
+.DS_Store
+Thumbs.db
+Desktop.ini
