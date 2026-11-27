@@ -1,0 +1,14 @@
+Enterprise name: Novara Wholesale
+Field: E-commerce
+Sector: Finance
+Type: B2B
+Process: Procure-to-Pay (P2P) — From purchase to payment
+1. Procurement (purchase from manufacturer)
+    - Purchase Order (PO).
+2. Inventory (accounting)
+    - Goods Receipt Note (GRN)
+3. Supplir (manufacturer invoice)
+    - Invoice (NF-e)
+Validations
+1. Compare the three documents to verify if supplier can be payed
+- Three-Way Matching (3WM)

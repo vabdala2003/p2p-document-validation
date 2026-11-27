@@ -1,0 +1,40 @@
+The user uploads a PDF, an image, or a scanned PDF. The system:
+
+identifies whether the PDF already contains text;
+extracts the text natively whenever possible;
+uses OCR when the document is scanned;
+identifies the document type;
+extracts standardized fields;
+validates the fields using business rules;
+assigns confidence scores and indicates supporting evidence;
+saves the original, the result, and the history;
+sends questionable cases for human review.
+
+---
+
+Upload
+  ↓
+Object Storage
+  ↓
+Processing Queue
+  ↓
+Text-PDF or Image Detector
+  ↓
+OCR / Document AI
+  ↓
+LLM with JSON Schema
+  ↓
+Deterministic Validation
+  ↓
+PostgreSQL
+  ↓
+API + Dashboard
+
+---
+
+Two-stage extraction
+Do not rely solely on AI confidence
+Deterministic validation
+Human-in-the-loop
+Traceability
+Privacy
