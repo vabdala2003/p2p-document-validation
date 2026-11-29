@@ -52,3 +52,8 @@ docs/_build/
 .DS_Store
 Thumbs.db
 Desktop.ini
+
+# Others
+*_test.ipynb
+context.txt
+practices.txt
