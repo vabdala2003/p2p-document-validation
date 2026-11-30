@@ -1,11 +1,12 @@
-import boto3
 import logging
 
-from src.exceptions import AWSConnectionError
+import boto3
+
 from src.config.log_config import (
     file_handler_is_configured,
     from_now_filehandler,
 )
+from src.exceptions import AWSConnectionError
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +28,7 @@ class AWSClient:
             s3.list_buckets()
             logger.info("Successfully connected to AWS.")
             return True
-        
+
         except Exception as error:
             if not file_handler_is_configured():
                 from_now_filehandler()

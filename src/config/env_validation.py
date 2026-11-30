@@ -5,10 +5,7 @@ from collections.abc import Sequence
 
 from src.exceptions import EnvironmentValidationError
 
-
-REQUIRED_ENV_VARS: tuple[str, ...] = (
-    "BUCKET_NAME",
-)
+REQUIRED_ENV_VARS: tuple[str, ...] = ("BUCKET_NAME",)
 
 
 def validate_environment(

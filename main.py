@@ -1,17 +1,14 @@
 import logging
+import os
 import sys
 
 from dotenv import load_dotenv
 
-from src.exceptions import EnvironmentValidationError, IntegrationError
-
 from src.config.env_validation import validate_environment
 from src.config.log_config import configure_logging
-
+from src.exceptions import EnvironmentValidationError, IntegrationError
 from src.integrations.aws_client import AWSClient
-
 from src.services.p2p_bucket import P2PBucket
-
 
 load_dotenv()
 sys.dont_write_bytecode = True
@@ -41,14 +38,16 @@ def main() -> int:
         logger.exception("Failed to connect to AWS. Exiting the application.")
         return 1
 
-    bucket = P2PBucket(name="example-bucket")
+    bucket = P2PBucket(bucket_name=os.environ["BUCKET_NAME"])
 
-    if not bucket.check_expected_folders():
-        pass
+    try:
+        bucket.check_create_expected_folders()
+    except IntegrationError:
+        logger.exception("Failed to prepare the P2P bucket. Exiting the application.")
+        return 1
 
     if not bucket.check_expected_files():
         pass
-    
 
     # ---=== End of workflow ===---
     logger.info("Novara's P2P validation automation has run successfully.")

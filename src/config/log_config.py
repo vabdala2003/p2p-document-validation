@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 import logging
+from datetime import datetime
 from pathlib import Path
 
-
-LOG_FORMAT = "%(levelname)s | %(asctime)s | module.%(module)s | func.%(funcName)s | %(message)s"
+LOG_FORMAT = (
+    "%(levelname)s | %(asctime)s | module.%(module)s | func.%(funcName)s | %(message)s"
+)
 LOG_DATE_FORMAT = "%Y-%m-%d %H:%M"
 LOGS_DIR = Path("logs")
 
@@ -17,8 +18,7 @@ def file_handler_is_configured() -> bool:
 
     root_logger = logging.getLogger()
     return any(
-        isinstance(handler, logging.FileHandler)
-        for handler in root_logger.handlers
+        isinstance(handler, logging.FileHandler) for handler in root_logger.handlers
     )
 
 
