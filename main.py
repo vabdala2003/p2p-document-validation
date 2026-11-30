@@ -1,15 +1,59 @@
+import logging
 import sys
+
+from dotenv import load_dotenv
+
+from src.exceptions import EnvironmentValidationError, IntegrationError
+
+from src.config.env_validation import validate_environment
+from src.config.log_config import configure_logging
+
+from src.integrations.aws_client import AWSClient
+
+from src.services.p2p_bucket import P2PBucket
+
+
+load_dotenv()
 sys.dont_write_bytecode = True
 
 
-def main():
-    """
-    Main function for the script.
+logger = logging.getLogger(__name__)
 
-    Processes data concurrently using multiple threads
-    """
-    pass
+
+def main() -> int:
+    """Start the Novara Wholesale document validation service."""
+
+    configure_logging()
+    logger.info("Starting Novara's P2P validation automation")
+    # ---=== Beginning of workflow ===---
+
+    try:
+        validate_environment()
+    except EnvironmentValidationError:
+        logger.exception("Environment validation failed. Exiting the application.")
+        return 1
+
+    aws_client = AWSClient()
+
+    try:
+        aws_client.check_connection()
+    except IntegrationError:
+        logger.exception("Failed to connect to AWS. Exiting the application.")
+        return 1
+
+    bucket = P2PBucket(name="example-bucket")
+
+    if not bucket.check_expected_folders():
+        pass
+
+    if not bucket.check_expected_files():
+        pass
+    
+
+    # ---=== End of workflow ===---
+    logger.info("Novara's P2P validation automation has run successfully.")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
