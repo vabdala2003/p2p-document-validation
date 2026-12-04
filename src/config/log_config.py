@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from datetime import datetime
 from pathlib import Path
 
@@ -11,6 +12,13 @@ LOG_FORMAT = (
 )
 LOG_DATE_FORMAT = "%Y-%m-%d %H:%M"
 LOGS_DIR = Path("logs")
+
+
+def _get_log_format() -> str:
+    debug_enabled = os.getenv("DEBUG", "false").strip().lower() == "true"
+    if debug_enabled:
+        return f"[DEBUG MODE] {LOG_FORMAT}"
+    return LOG_FORMAT
 
 
 def file_handler_is_configured() -> bool:
@@ -27,7 +35,7 @@ def configure_logging(level: int = logging.INFO) -> logging.Logger:
 
     logging.basicConfig(
         level=level,
-        format=LOG_FORMAT,
+        format=_get_log_format(),
         datefmt=LOG_DATE_FORMAT,
         handlers=[logging.StreamHandler()],
         force=True,
@@ -47,7 +55,7 @@ def from_now_filehandler(level: int = logging.INFO) -> logging.Logger:
     file_handler = logging.FileHandler(file_path, encoding="utf-8")
     logging.basicConfig(
         level=level,
-        format=LOG_FORMAT,
+        format=_get_log_format(),
         datefmt=LOG_DATE_FORMAT,
         handlers=[stream_handler, file_handler],
         force=True,

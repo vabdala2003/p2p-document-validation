@@ -1,0 +1,4 @@
+purchase_order_id,buyer,supplier_id,supplier_name,order_date,expected_delivery_date,payment_terms,currency,line_item_id,sku,description,ordered_quantity,unit_price,line_total,order_total
+PO-2026-1103,Novara Wholesale,SUP-003,Portalia Clothing,2026-11-29,2026-11-30,Net 30,BRL,1,BLS-3010,Silk Blouse,120,64.00,7680.00,19900.00
+PO-2026-1103,Novara Wholesale,SUP-003,Portalia Clothing,2026-11-29,2026-11-30,Net 30,BRL,2,SKT-4400,Pleated Skirt,70,96.00,6720.00,19900.00
+PO-2026-1103,Novara Wholesale,SUP-003,Portalia Clothing,2026-11-29,2026-11-30,Net 30,BRL,3,CRS-8200,Cropped Cardigan,50,110.00,5500.00,19900.00
