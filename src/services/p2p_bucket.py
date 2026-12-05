@@ -4,10 +4,11 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
-import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 
 from src.exceptions import P2PBucketError
+from src.integrations.s3_storage import Document, S3Storage
+from src.services.validation_workspace import ValidationWorkspace
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +51,8 @@ class P2PBucket:
     def __init__(self, bucket_name: str, partners_names: str):
         self.bucket_name = bucket_name
         self.partners_name = process_partners_names(partners_names)
-        self.s3_client = boto3.client("s3")
+        self.storage = S3Storage(bucket_name)
+        self.workspace = ValidationWorkspace()
 
     def check_create_expected_folders(self) -> bool:
         """Ensure that all expected P2P folders exist for today's date."""
@@ -71,31 +73,7 @@ class P2PBucket:
     def _prepare_partner_folders(self, partner_name: str, date_path: str) -> None:
         for folder_prefix in EXPECTED_FOLDER_PREFIXES:
             folder_key = f"{folder_prefix}/{partner_name}/{date_path}/"
-            self._ensure_folder_exists(folder_key)
-
-    def _ensure_folder_exists(self, folder_key: str) -> None:
-        response = self.s3_client.list_objects_v2(
-            Bucket=self.bucket_name,
-            Prefix=folder_key,
-            MaxKeys=1,
-        )
-
-        if response.get("KeyCount", 0) == 0:
-            self.s3_client.put_object(
-                Bucket=self.bucket_name,
-                Key=folder_key,
-            )
-            logger.info(
-                "Created S3 folder marker: s3://%s/%s",
-                self.bucket_name,
-                folder_key,
-            )
-        else:
-            logger.info(
-                "S3 folder already exists: s3://%s/%s",
-                self.bucket_name,
-                folder_key,
-            )
+            self.storage.ensure_folder(folder_key)
 
     def find_partners_ready_for_validation(self) -> list[str]:
         """Return partners with all required documents for today's date."""
@@ -121,7 +99,7 @@ class P2PBucket:
         partner_name: str,
         date_path: str,
     ) -> bool:
-        validation_report_key = self._find_validation_report(
+        validation_report_key = self.storage.find_validation_report(
             partner_name,
             date_path,
         )
@@ -134,7 +112,11 @@ class P2PBucket:
             )
             return False
 
-        latest_documents = self._find_latest_documents(partner_name, date_path)
+        latest_documents = self.storage.find_latest_documents(
+            partner_name,
+            date_path,
+            REQUIRED_DOCUMENT_PREFIXES,
+        )
         found_documents = [
             document for document in latest_documents.values() if document is not None
         ]
@@ -149,72 +131,18 @@ class P2PBucket:
         )
         return is_ready
 
-    def _find_validation_report(
-        self,
-        partner_name: str,
-        date_path: str,
-    ) -> str | None:
-        objects = self._list_objects(f"_processed/{partner_name}/{date_path}/")
-
-        for object_data in objects:
-            file_name = object_data["Key"].rsplit("/", 1)[-1]
-            if file_name.startswith(
-                "p2p_validation_report_"
-            ) and file_name.lower().endswith(".pdf"):
-                return object_data["Key"]
-
-        return None
-
-    def _list_objects(self, prefix: str) -> list[dict]:
-        objects = []
-        request = {
-            "Bucket": self.bucket_name,
-            "Prefix": prefix,
-        }
-
-        while True:
-            response = self.s3_client.list_objects_v2(**request)
-            objects.extend(response.get("Contents", []))
-
-            if not response.get("IsTruncated"):
-                return objects
-
-            request["ContinuationToken"] = response["NextContinuationToken"]
-
-    def _find_latest_documents(
-        self,
-        partner_name: str,
-        date_path: str,
-    ) -> dict[str, dict | None]:
-        latest_documents = {}
-        for document_name in REQUIRED_DOCUMENT_PREFIXES:
-            objects = self._list_objects(f"{document_name}/{partner_name}/{date_path}/")
-            matching_documents = [
-                document
-                for document in objects
-                if document["Key"].rsplit("/", 1)[-1].startswith(document_name)
-            ]
-            latest_documents[document_name] = (
-                max(matching_documents, key=lambda document: document["LastModified"])
-                if matching_documents
-                else None
-            )
-
-        return latest_documents
-
     def get_validation_files(self, partners: list[str]) -> None:
         """Download the latest validation files for the given partners."""
 
         date = get_processing_date()
         date_path = date.strftime("%Y/%m/%d")
         date_label = date.strftime("%Y%m%d")
-        validation_workspace_path = self._prepare_input_directories(date_label)
+        self.workspace.prepare_directories(EXPECTED_FOLDER_PREFIXES)
 
         self._download_validation_files_for_partners(
             partners,
             date_path,
             date_label,
-            validation_workspace_path,
         )
 
     def _download_validation_files_for_partners(
@@ -222,7 +150,6 @@ class P2PBucket:
         partners: list[str],
         date_path: str,
         date_label: str,
-        validation_workspace_path: Path,
     ) -> None:
         max_workers = min(max(len(partners), 1), 5)
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
@@ -232,7 +159,6 @@ class P2PBucket:
                     partner_name,
                     date_path,
                     date_label,
-                    validation_workspace_path,
                 )
                 for partner_name in partners
             ]
@@ -245,11 +171,11 @@ class P2PBucket:
         partner_name: str,
         date_path: str,
         date_label: str,
-        validation_workspace_path: Path,
     ) -> None:
-        latest_documents = self._find_latest_documents(
+        latest_documents = self.storage.find_latest_documents(
             partner_name,
             date_path,
+            REQUIRED_DOCUMENT_PREFIXES,
         )
 
         for document_name in REQUIRED_DOCUMENT_PREFIXES:
@@ -258,16 +184,14 @@ class P2PBucket:
                 document_name,
                 partner_name,
                 date_label,
-                validation_workspace_path,
             )
 
     def _download_document_if_available(
         self,
-        document: dict | None,
+        document: Document | None,
         document_name: str,
         partner_name: str,
         date_label: str,
-        validation_workspace_path: Path,
     ) -> None:
         if document is None:
             logger.warning(
@@ -282,40 +206,24 @@ class P2PBucket:
             document_name,
             partner_name,
             date_label,
-            validation_workspace_path,
         )
 
-    def _prepare_input_directories(self, date_label: str) -> Path:
-        validation_workspace_path = Path("src/validation_workspace") / date_label
-
-        for folder_prefix in EXPECTED_FOLDER_PREFIXES:
-            folder_path = validation_workspace_path / folder_prefix
-            folder_path.mkdir(parents=True, exist_ok=True)
-            logger.info("Prepared local validation folder: %s", folder_path)
-
-        return validation_workspace_path
+    def reset_validation_workspace(self) -> None:
+        self.workspace.reset()
 
     def _download_validation_file(
         self,
-        document: dict,
+        document: Document,
         document_name: str,
         partner_name: str,
         date_label: str,
-        validation_workspace_path: Path,
     ) -> None:
         source_suffix = Path(document["Key"]).suffix
-        local_file_path = (
-            validation_workspace_path
-            / document_name
-            / f"{partner_name}_{document_name}_{date_label}{source_suffix}"
-        )
+        file_name = f"{partner_name}_{document_name}_{date_label}{source_suffix}"
+        local_file_path = self.workspace.file_path(document_name, file_name)
 
         try:
-            self.s3_client.download_file(
-                Bucket=self.bucket_name,
-                Key=document["Key"],
-                Filename=str(local_file_path),
-            )
+            self.storage.download_file(document["Key"], local_file_path)
             logger.info(
                 "Downloaded %s for partner %s to %s",
                 document_name,
