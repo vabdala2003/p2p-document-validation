@@ -59,7 +59,7 @@ def main() -> int:
         logger.info("No partners are ready for validation.")
         return 0
 
-    # bucket.get_validation_files(valid_partners)
+    bucket.get_validation_files(valid_partners)
 
     # ---=== End of workflow ===---
     logger.info("Novara's P2P validation automation has run successfully.")

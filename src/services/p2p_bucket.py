@@ -1,5 +1,6 @@
 import logging
 import os
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
@@ -58,9 +59,7 @@ class P2PBucket:
             date_path = get_processing_date().strftime("%Y/%m/%d")
 
             for partner_name in self.partners_name:
-                for folder_prefix in EXPECTED_FOLDER_PREFIXES:
-                    folder_key = f"{folder_prefix}/{partner_name}/{date_path}/"
-                    self._ensure_folder_exists(folder_key)
+                self._prepare_partner_folders(partner_name, date_path)
 
         except (BotoCoreError, ClientError) as error:
             raise P2PBucketError(
@@ -68,6 +67,11 @@ class P2PBucket:
             ) from error
 
         return True
+
+    def _prepare_partner_folders(self, partner_name: str, date_path: str) -> None:
+        for folder_prefix in EXPECTED_FOLDER_PREFIXES:
+            folder_key = f"{folder_prefix}/{partner_name}/{date_path}/"
+            self._ensure_folder_exists(folder_key)
 
     def _ensure_folder_exists(self, folder_key: str) -> None:
         response = self.s3_client.list_objects_v2(
@@ -101,44 +105,7 @@ class P2PBucket:
 
         try:
             for partner_name in self.partners_name:
-                validation_report_key = self._find_validation_report(
-                    partner_name,
-                    date_path,
-                )
-                if validation_report_key:
-                    logger.info(
-                        "Partner %s: validation report already exists [%s]; "
-                        "skipping validation",
-                        partner_name,
-                        validation_report_key,
-                    )
-                    continue
-
-                latest_documents = self._find_latest_documents(
-                    partner_name,
-                    date_path,
-                )
-                found_documents = [
-                    document_name
-                    for document_name, document in latest_documents.items()
-                    if document is not None
-                ]
-                missing_documents = [
-                    document_name
-                    for document_name, document in latest_documents.items()
-                    if document is None
-                ]
-                is_ready = not missing_documents
-
-                logger.info(
-                    "Partner %s: %d/%d documents found; ready_for_validation=%s",
-                    partner_name,
-                    len(found_documents),
-                    len(REQUIRED_DOCUMENT_PREFIXES),
-                    is_ready,
-                )
-
-                if is_ready:
+                if self._is_partner_ready_for_validation(partner_name, date_path):
                     ready_partners.append(partner_name)
 
         except (BotoCoreError, ClientError) as error:
@@ -148,6 +115,39 @@ class P2PBucket:
             ) from error
 
         return ready_partners
+
+    def _is_partner_ready_for_validation(
+        self,
+        partner_name: str,
+        date_path: str,
+    ) -> bool:
+        validation_report_key = self._find_validation_report(
+            partner_name,
+            date_path,
+        )
+        if validation_report_key:
+            logger.info(
+                "Partner %s: validation report already exists [%s]; "
+                "skipping validation",
+                partner_name,
+                validation_report_key,
+            )
+            return False
+
+        latest_documents = self._find_latest_documents(partner_name, date_path)
+        found_documents = [
+            document for document in latest_documents.values() if document is not None
+        ]
+        is_ready = len(found_documents) == len(REQUIRED_DOCUMENT_PREFIXES)
+
+        logger.info(
+            "Partner %s: %d/%d documents found; ready_for_validation=%s",
+            partner_name,
+            len(found_documents),
+            len(REQUIRED_DOCUMENT_PREFIXES),
+            is_ready,
+        )
+        return is_ready
 
     def _find_validation_report(
         self,
@@ -208,41 +208,92 @@ class P2PBucket:
         date = get_processing_date()
         date_path = date.strftime("%Y/%m/%d")
         date_label = date.strftime("%Y%m%d")
-        input_files_path = self._prepare_input_directories(date_label)
+        validation_workspace_path = self._prepare_input_directories(date_label)
 
-        for partner_name in partners:
-            latest_documents = self._find_latest_documents(
+        self._download_validation_files_for_partners(
+            partners,
+            date_path,
+            date_label,
+            validation_workspace_path,
+        )
+
+    def _download_validation_files_for_partners(
+        self,
+        partners: list[str],
+        date_path: str,
+        date_label: str,
+        validation_workspace_path: Path,
+    ) -> None:
+        max_workers = min(max(len(partners), 1), 5)
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            futures = [
+                executor.submit(
+                    self._download_partner_validation_files,
+                    partner_name,
+                    date_path,
+                    date_label,
+                    validation_workspace_path,
+                )
+                for partner_name in partners
+            ]
+
+            for future in futures:
+                future.result()
+
+    def _download_partner_validation_files(
+        self,
+        partner_name: str,
+        date_path: str,
+        date_label: str,
+        validation_workspace_path: Path,
+    ) -> None:
+        latest_documents = self._find_latest_documents(
+            partner_name,
+            date_path,
+        )
+
+        for document_name in REQUIRED_DOCUMENT_PREFIXES:
+            self._download_document_if_available(
+                latest_documents[document_name],
+                document_name,
                 partner_name,
-                date_path,
+                date_label,
+                validation_workspace_path,
             )
 
-            for document_name in REQUIRED_DOCUMENT_PREFIXES:
-                document = latest_documents[document_name]
-                if document is None:
-                    logger.warning(
-                        "Partner %s: no %s document found; skipping download",
-                        partner_name,
-                        document_name,
-                    )
-                    continue
+    def _download_document_if_available(
+        self,
+        document: dict | None,
+        document_name: str,
+        partner_name: str,
+        date_label: str,
+        validation_workspace_path: Path,
+    ) -> None:
+        if document is None:
+            logger.warning(
+                "Partner %s: no %s document found; skipping download",
+                partner_name,
+                document_name,
+            )
+            return
 
-                self._download_validation_file(
-                    document,
-                    document_name,
-                    partner_name,
-                    date_label,
-                    input_files_path,
-                )
+        self._download_validation_file(
+            document,
+            document_name,
+            partner_name,
+            date_label,
+            validation_workspace_path,
+        )
 
     def _prepare_input_directories(self, date_label: str) -> Path:
-        input_files_path = Path("src/input_files") / date_label
+        validation_workspace_path = Path("src/validation_workspace") / date_label
 
         for folder_prefix in EXPECTED_FOLDER_PREFIXES:
-            folder_path = input_files_path / folder_prefix
+            folder_path = validation_workspace_path / folder_prefix
             folder_path.mkdir(parents=True, exist_ok=True)
             logger.info("Prepared local validation folder: %s", folder_path)
 
-        return input_files_path
+        return validation_workspace_path
 
     def _download_validation_file(
         self,
@@ -250,11 +301,11 @@ class P2PBucket:
         document_name: str,
         partner_name: str,
         date_label: str,
-        input_files_path: Path,
+        validation_workspace_path: Path,
     ) -> None:
         source_suffix = Path(document["Key"]).suffix
         local_file_path = (
-            input_files_path
+            validation_workspace_path
             / document_name
             / f"{partner_name}_{document_name}_{date_label}{source_suffix}"
         )
