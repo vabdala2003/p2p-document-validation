@@ -1,3 +1,6 @@
+import pytest
+
+from src.exceptions import P2PBucketError
 from src.services.validation_workspace import ValidationWorkspace
 
 
@@ -13,19 +16,16 @@ def test_reset_removes_previous_run_and_recreates_root(tmp_path):
     assert list(workspace_path.iterdir()) == []
 
 
-def test_prepare_directories_creates_expected_subfolders(tmp_path):
-    workspace = ValidationWorkspace(tmp_path / "validation_workspace")
-    workspace.reset()
-
-    workspace.prepare_directories(("purchase_order", "supplier_invoice"))
-
-    assert (workspace.path / "purchase_order").is_dir()
-    assert (workspace.path / "supplier_invoice").is_dir()
-
-
-def test_file_path_uses_workspace_and_document_directory(tmp_path):
-    workspace = ValidationWorkspace(tmp_path / "validation_workspace")
-
-    result = workspace.file_path("purchase_order", "order.pdf")
-
-    assert result == tmp_path / "validation_workspace" / "purchase_order" / "order.pdf"
+@pytest.mark.parametrize(
+    "key",
+    [
+        "../outside",
+        "partners/../../outside",
+        "/absolute",
+        "C:/outside",
+        "partners/..\\outside",
+    ],
+)
+def test_rejects_paths_outside_workspace(tmp_path, key):
+    with pytest.raises(P2PBucketError):
+        ValidationWorkspace(tmp_path).file_path(key)

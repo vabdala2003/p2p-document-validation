@@ -37,45 +37,6 @@ class S3Storage:
                 folder_key,
             )
 
-    def find_validation_report(
-        self,
-        partner_name: str,
-        date_path: str,
-    ) -> str | None:
-        objects = self.list_objects(f"_processed/{partner_name}/{date_path}/")
-
-        for object_data in objects:
-            file_name = object_data["Key"].rsplit("/", 1)[-1]
-            if file_name.startswith(
-                "p2p_validation_report_"
-            ) and file_name.lower().endswith(".pdf"):
-                return object_data["Key"]
-
-        return None
-
-    def find_latest_documents(
-        self,
-        partner_name: str,
-        date_path: str,
-        document_names: tuple[str, ...],
-    ) -> dict[str, Document | None]:
-        latest_documents = {}
-
-        for document_name in document_names:
-            objects = self.list_objects(f"{document_name}/{partner_name}/{date_path}/")
-            matching_documents = [
-                document
-                for document in objects
-                if document["Key"].rsplit("/", 1)[-1].startswith(document_name)
-            ]
-            latest_documents[document_name] = (
-                max(matching_documents, key=lambda document: document["LastModified"])
-                if matching_documents
-                else None
-            )
-
-        return latest_documents
-
     def list_objects(self, prefix: str) -> list[Document]:
         objects = []
         request = {"Bucket": self.bucket_name, "Prefix": prefix}

@@ -31,13 +31,19 @@ class ValidationWorkspace:
 
         logger.info("Reset local validation workspace: %s", self.path)
 
-    def prepare_directories(self, directory_names: tuple[str, ...]) -> Path:
-        for directory_name in directory_names:
-            directory_path = self.path / directory_name
-            directory_path.mkdir(parents=True, exist_ok=True)
-            logger.info("Prepared local validation folder: %s", directory_path)
+    def file_path(self, key: str) -> Path:
+        """Resolve an S3 key inside the workspace, rejecting unsafe paths."""
+        parts = key.split("/")
+        if any(
+            part in ("", ".", "..") or "\\" in part or ":" in part for part in parts
+        ):
+            raise P2PBucketError(f"Unsafe workspace path: {key!r}")
+        root = self.path.resolve()
+        result = root.joinpath(*parts).resolve()
+        if not result.is_relative_to(root):
+            raise P2PBucketError(f"Unsafe workspace path: {key!r}")
+        return result
 
-        return self.path
-
-    def file_path(self, directory_name: str, file_name: str) -> Path:
-        return self.path / directory_name / file_name
+    def prepare_order(self, order_prefix: str) -> None:
+        directory = self.file_path(f"{order_prefix.rstrip('/')}/validation")
+        directory.mkdir(parents=True, exist_ok=True)

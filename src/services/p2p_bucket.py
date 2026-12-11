@@ -1,49 +1,35 @@
 import logging
-import os
-from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
-from pathlib import Path
 
 from botocore.exceptions import BotoCoreError, ClientError
 
+from src.config.debug import debug_enabled, debug_values
 from src.exceptions import P2PBucketError
 from src.integrations.s3_storage import Document, S3Storage
 from src.services.validation_workspace import ValidationWorkspace
 
 logger = logging.getLogger(__name__)
 
-EXPECTED_FOLDER_PREFIXES = (
+REQUIRED_DOCUMENT_PREFIXES = (
     "goods_receipt_note",
     "purchase_order",
     "supplier_invoice",
-    "_processed",
-)
-REQUIRED_DOCUMENT_PREFIXES = tuple(
-    prefix for prefix in EXPECTED_FOLDER_PREFIXES if prefix != "_processed"
 )
 
 
-def get_processing_date() -> datetime:
-    """Return today's date or the configured date when debug mode is enabled."""
-
-    debug_enabled = os.getenv("DEBUG", "false").strip().lower() == "true"
-    if not debug_enabled:
-        return datetime.now()
-
-    debug_file_date = os.getenv("DEBUG_FILE_DATE", "").strip()
-    if not debug_file_date:
-        raise ValueError("DEBUG_FILE_DATE is required when DEBUG=true")
-
-    try:
-        return datetime.strptime(debug_file_date, "%Y-%m-%d")
-    except ValueError as error:
-        raise ValueError("DEBUG_FILE_DATE must use the YYYY-MM-DD format") from error
+def process_partners_names(partners_names: str) -> list[str]:
+    return [
+        name for part in partners_names.split(",") if (name := part.replace(" ", ""))
+    ]
 
 
-def process_partners_names(partners_names: str):
-    while " " in partners_names:
-        partners_names = partners_names.replace(" ", "")
-    return partners_names.split(",")
+def _order_name(key: str, prefix: str) -> str | None:
+    if not key.startswith(prefix):
+        return None
+    parts = key[len(prefix) :].split("/")
+    name = parts[0]
+    if len(parts) > 1 and name.startswith("PO_") and name[3:].isdigit():
+        return name
+    return None
 
 
 class P2PBucket:
@@ -54,186 +40,97 @@ class P2PBucket:
         self.storage = S3Storage(bucket_name)
         self.workspace = ValidationWorkspace()
 
-    def check_create_expected_folders(self) -> bool:
-        """Ensure that all expected P2P folders exist for today's date."""
+    def check_create_expected_folders(self) -> None:
+        """Prepare partner folders and validation folders for existing orders."""
 
         try:
-            date_path = get_processing_date().strftime("%Y/%m/%d")
-
             for partner_name in self.partners_name:
-                self._prepare_partner_folders(partner_name, date_path)
+                self._prepare_partner_folders(partner_name)
 
-        except (BotoCoreError, ClientError) as error:
+        except (BotoCoreError, ClientError, OSError) as error:
             raise P2PBucketError(
                 f"Failed to prepare expected folders in bucket " f"'{self.bucket_name}'"
             ) from error
 
-        return True
+    def _prepare_partner_folders(self, partner_name: str) -> None:
+        prefix = f"partners/{partner_name}/"
+        self.storage.ensure_folder(prefix)
+        self.storage.ensure_folder(f"{prefix}_processed/rejected/")
+        self.workspace.file_path(f"{prefix}_processed/rejected").mkdir(
+            parents=True, exist_ok=True
+        )
+        objects = self.storage.list_objects(prefix)
+        orders = set()
+        validations = set()
+        for obj in objects:
+            parts = obj["Key"][len(prefix) :].split("/")
+            folder = _order_name(obj["Key"], prefix)
+            if folder is not None:
+                orders.add(folder)
+                if len(parts) > 2 and parts[1] == "validation":
+                    validations.add(folder)
+        if not orders:
+            logger.info("No purchase orders found under %s", prefix)
+        selected_orders = set(debug_values("DEBUG_PO")) if debug_enabled() else None
+        for folder in sorted(orders):
+            if selected_orders is not None and folder not in selected_orders:
+                continue
+            if folder not in validations:
+                self.storage.ensure_folder(f"{prefix}{folder}/validation/")
+            self.workspace.prepare_order(f"{prefix}{folder}/")
 
-    def _prepare_partner_folders(self, partner_name: str, date_path: str) -> None:
-        for folder_prefix in EXPECTED_FOLDER_PREFIXES:
-            folder_key = f"{folder_prefix}/{partner_name}/{date_path}/"
-            self.storage.ensure_folder(folder_key)
-
-    def find_partners_ready_for_validation(self) -> list[str]:
-        """Return partners with all required documents for today's date."""
-
-        ready_partners = []
-        date_path = get_processing_date().strftime("%Y/%m/%d")
-
+    def find_orders_ready_for_validation(self) -> list[str]:
+        """Return the S3 prefixes of complete, unprocessed purchase orders."""
+        ready_orders = []
         try:
             for partner_name in self.partners_name:
-                if self._is_partner_ready_for_validation(partner_name, date_path):
-                    ready_partners.append(partner_name)
-
+                prefix = f"partners/{partner_name}/"
+                orders: dict[str, list[Document]] = {}
+                for document in self.storage.list_objects(prefix):
+                    order = _order_name(document["Key"], prefix)
+                    if order is not None:
+                        orders.setdefault(order, []).append(document)
+                for order, documents in sorted(orders.items()):
+                    order_prefix = f"{prefix}{order}/"
+                    names = [doc["Key"][len(order_prefix) :] for doc in documents]
+                    has_report = any(
+                        name.startswith("validation/p2p_validation_report_")
+                        and name.lower().endswith(".pdf")
+                        for name in names
+                    )
+                    if not has_report and all(
+                        any(
+                            "/" not in name and name.lower().startswith(doc_type)
+                            for name in names
+                        )
+                        for doc_type in REQUIRED_DOCUMENT_PREFIXES
+                    ):
+                        ready_orders.append(order_prefix)
         except (BotoCoreError, ClientError) as error:
             raise P2PBucketError(
-                f"Failed to find partners ready for validation in bucket "
-                f"'{self.bucket_name}'"
+                f"Failed to find orders ready for validation in bucket '{self.bucket_name}'"
             ) from error
+        return ready_orders
 
-        return ready_partners
-
-    def _is_partner_ready_for_validation(
-        self,
-        partner_name: str,
-        date_path: str,
-    ) -> bool:
-        validation_report_key = self.storage.find_validation_report(
-            partner_name,
-            date_path,
-        )
-        if validation_report_key:
-            logger.info(
-                "Partner %s: validation report already exists [%s]; "
-                "skipping validation",
-                partner_name,
-                validation_report_key,
-            )
-            return False
-
-        latest_documents = self.storage.find_latest_documents(
-            partner_name,
-            date_path,
-            REQUIRED_DOCUMENT_PREFIXES,
-        )
-        found_documents = [
-            document for document in latest_documents.values() if document is not None
-        ]
-        is_ready = len(found_documents) == len(REQUIRED_DOCUMENT_PREFIXES)
-
-        logger.info(
-            "Partner %s: %d/%d documents found; ready_for_validation=%s",
-            partner_name,
-            len(found_documents),
-            len(REQUIRED_DOCUMENT_PREFIXES),
-            is_ready,
-        )
-        return is_ready
-
-    def get_validation_files(self, partners: list[str]) -> None:
-        """Download the latest validation files for the given partners."""
-
-        date = get_processing_date()
-        date_path = date.strftime("%Y/%m/%d")
-        date_label = date.strftime("%Y%m%d")
-        self.workspace.prepare_directories(EXPECTED_FOLDER_PREFIXES)
-
-        self._download_validation_files_for_partners(
-            partners,
-            date_path,
-            date_label,
-        )
-
-    def _download_validation_files_for_partners(
-        self,
-        partners: list[str],
-        date_path: str,
-        date_label: str,
-    ) -> None:
-        max_workers = min(max(len(partners), 1), 5)
-        with ThreadPoolExecutor(max_workers=max_workers) as executor:
-            futures = [
-                executor.submit(
-                    self._download_partner_validation_files,
-                    partner_name,
-                    date_path,
-                    date_label,
-                )
-                for partner_name in partners
-            ]
-
-            for future in futures:
-                future.result()
-
-    def _download_partner_validation_files(
-        self,
-        partner_name: str,
-        date_path: str,
-        date_label: str,
-    ) -> None:
-        latest_documents = self.storage.find_latest_documents(
-            partner_name,
-            date_path,
-            REQUIRED_DOCUMENT_PREFIXES,
-        )
-
-        for document_name in REQUIRED_DOCUMENT_PREFIXES:
-            self._download_document_if_available(
-                latest_documents[document_name],
-                document_name,
-                partner_name,
-                date_label,
-            )
-
-    def _download_document_if_available(
-        self,
-        document: Document | None,
-        document_name: str,
-        partner_name: str,
-        date_label: str,
-    ) -> None:
-        if document is None:
-            logger.warning(
-                "Partner %s: no %s document found; skipping download",
-                partner_name,
-                document_name,
-            )
-            return
-
-        self._download_validation_file(
-            document,
-            document_name,
-            partner_name,
-            date_label,
-        )
+    def get_validation_files(self, order_prefixes: list[str]) -> None:
+        """Download ready orders while preserving their S3 paths."""
+        try:
+            for order_prefix in order_prefixes:
+                for document in self.storage.list_objects(order_prefix):
+                    key = document["Key"]
+                    relative = key[len(order_prefix) :]
+                    if not relative or relative.endswith("/"):
+                        continue
+                    local_path = self.workspace.file_path(key)
+                    local_path.parent.mkdir(parents=True, exist_ok=True)
+                    self.storage.download_file(key, local_path)
+                self.workspace.prepare_order(order_prefix)
+        except (BotoCoreError, ClientError, OSError) as error:
+            raise P2PBucketError("Failed to download validation files") from error
 
     def reset_validation_workspace(self) -> None:
+        """Clear the local validation workspace."""
         self.workspace.reset()
 
-    def _download_validation_file(
-        self,
-        document: Document,
-        document_name: str,
-        partner_name: str,
-        date_label: str,
-    ) -> None:
-        source_suffix = Path(document["Key"]).suffix
-        file_name = f"{partner_name}_{document_name}_{date_label}{source_suffix}"
-        local_file_path = self.workspace.file_path(document_name, file_name)
-
-        try:
-            self.storage.download_file(document["Key"], local_file_path)
-            logger.info(
-                "Downloaded %s for partner %s to %s",
-                document_name,
-                partner_name,
-                local_file_path,
-            )
-        except (BotoCoreError, ClientError, OSError) as error:
-            logger.error(
-                "Failed to download %s for partner %s from S3: %s",
-                document_name,
-                partner_name,
-                error,
-            )
+    def upload_validation_results(self) -> None:
+        raise NotImplementedError("Uploading validation results is not implemented")

@@ -47,3 +47,108 @@ def test_main_returns_one_when_validation_fails():
 
     assert result == 1
     run_validation.assert_called_once_with()
+
+
+def test_run_validation_downloads_ready_orders(monkeypatch):
+    monkeypatch.setenv("BUCKET_NAME", "bucket")
+    monkeypatch.setenv("PARTNERS", "acme")
+    monkeypatch.setenv("DEBUG", "false")
+    with (
+        patch("main.P2PBucket") as bucket_class,
+        patch("main.AWSClient"),
+        patch("main.P2PProcessor"),
+    ):
+        bucket = bucket_class.return_value
+        bucket.find_orders_ready_for_validation.return_value = ["partners/acme/PO_1/"]
+
+        main._run_validation()
+
+    bucket.get_validation_files.assert_called_once_with(["partners/acme/PO_1/"])
+
+
+def test_run_validation_skips_download_when_no_orders_are_ready(monkeypatch):
+    monkeypatch.setenv("BUCKET_NAME", "bucket")
+    monkeypatch.setenv("PARTNERS", "acme")
+    with patch("main.P2PBucket") as bucket_class, patch("main.AWSClient"):
+        bucket = bucket_class.return_value
+        bucket.find_orders_ready_for_validation.return_value = []
+
+        main._run_validation()
+
+    bucket.get_validation_files.assert_not_called()
+
+
+def test_debug_filters_partner_and_order(monkeypatch):
+    monkeypatch.setenv("BUCKET_NAME", "bucket")
+    monkeypatch.setenv("PARTNERS", "acme,beta")
+    monkeypatch.setenv("DEBUG", "true")
+    monkeypatch.setenv("DEBUG_PARTNER", "acme")
+    monkeypatch.setenv("DEBUG_PO", "PO_2")
+    with (
+        patch("main.P2PBucket") as bucket_class,
+        patch("main.AWSClient"),
+        patch("main.P2PProcessor"),
+    ):
+        bucket = bucket_class.return_value
+        bucket.storage.list_objects.return_value = [
+            {"Key": "partners/acme/PO_1/file.pdf"},
+            {"Key": "partners/acme/PO_2/file.pdf"},
+        ]
+        bucket.find_orders_ready_for_validation.return_value = [
+            "partners/acme/PO_1/",
+            "partners/acme/PO_2/",
+        ]
+        main._run_validation()
+    bucket_class.assert_called_once_with(bucket_name="bucket", partners_names="acme")
+    bucket.get_validation_files.assert_called_once_with(["partners/acme/PO_2/"])
+
+
+def test_debug_filters_ignored_when_disabled(monkeypatch):
+    monkeypatch.setenv("BUCKET_NAME", "bucket")
+    monkeypatch.setenv("PARTNERS", "acme,beta")
+    monkeypatch.setenv("DEBUG", "false")
+    monkeypatch.setenv("DEBUG_PARTNER", "acme")
+    monkeypatch.setenv("DEBUG_PO", "PO_2")
+    with (
+        patch("main.P2PBucket") as bucket_class,
+        patch("main.AWSClient"),
+        patch("main.P2PProcessor"),
+    ):
+        bucket = bucket_class.return_value
+        bucket.find_orders_ready_for_validation.return_value = ["partners/acme/PO_1/"]
+        main._run_validation()
+    bucket_class.assert_called_once_with(
+        bucket_name="bucket", partners_names="acme,beta"
+    )
+    bucket.get_validation_files.assert_called_once_with(["partners/acme/PO_1/"])
+
+
+def test_multiple_debug_filters_warn_for_missing_values(monkeypatch, caplog):
+    monkeypatch.setenv("BUCKET_NAME", "bucket")
+    monkeypatch.setenv("PARTNERS", "acme,beta")
+    monkeypatch.setenv("DEBUG", "true")
+    monkeypatch.setenv("DEBUG_PARTNER", "acme;beta;missing")
+    monkeypatch.setenv("DEBUG_PO", "PO_1;PO_2;PO_9")
+    with (
+        patch("main.P2PBucket") as bucket_class,
+        patch("main.AWSClient"),
+        patch("main.P2PProcessor"),
+    ):
+        bucket = bucket_class.return_value
+        bucket.storage.list_objects.side_effect = lambda prefix: (
+            [{"Key": f"{prefix}PO_1/file.pdf"}, {"Key": f"{prefix}PO_2/file.pdf"}]
+            if "acme" in prefix
+            else []
+        )
+        bucket.find_orders_ready_for_validation.return_value = [
+            "partners/acme/PO_1/",
+            "partners/acme/PO_2/",
+            "partners/acme/PO_3/",
+        ]
+        main._run_validation()
+    bucket.get_validation_files.assert_called_once_with(
+        ["partners/acme/PO_1/", "partners/acme/PO_2/"]
+    )
+    assert "missing" in caplog.text
+    assert "beta" in caplog.text
+    assert "PO_9" in caplog.text

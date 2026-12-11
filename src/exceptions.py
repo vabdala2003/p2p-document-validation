@@ -12,3 +12,7 @@ class AWSConnectionError(IntegrationError):
 
 class P2PBucketError(IntegrationError):
     """Raised when the P2P bucket cannot be prepared or inspected."""
+
+
+class ProcessorError(Exception):
+    """Raised when document processing cannot proceed."""
