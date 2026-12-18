@@ -61,3 +61,4 @@ typings
 src/validation_workspace
 validation_workspace/
 logs/
+.codex/

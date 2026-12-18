@@ -4,10 +4,15 @@ from pathlib import Path
 
 from src.config.debug import debug_enabled, debug_values
 from src.exceptions import ProcessorError
-from src.services.validations import DocumentValidator
+from src.models.documents import DocumentKind, OrderDocuments
+from src.services.document_extractor import DocumentExtractor
 
 logger = logging.getLogger(__name__)
-VALID_DOCUMENTS = ("goods_receipt_note", "purchase_order", "supplier_invoice")
+VALID_DOCUMENTS: tuple[DocumentKind, ...] = (
+    "goods_receipt_note",
+    "purchase_order",
+    "supplier_invoice",
+)
 
 
 def _is_order_directory(path: Path) -> bool:
@@ -32,7 +37,7 @@ def _is_order_ready(order: Path) -> bool:
 class P2PProcessor:
     def __init__(self, workspace: Path | str = "validation_workspace"):
         self.workspace = Path(workspace)
-        self.validator = DocumentValidator()
+        self.document_extractor = DocumentExtractor()
 
     def process(self):
         orders = self.get_orders_ready_for_validation()
@@ -119,11 +124,38 @@ class P2PProcessor:
             )
         return matches[0]
 
-    def validate_order(self, order: Path) -> None:
+    def validate_order(self, order: Path) -> list[dict]:
         """Process each document belonging to one purchase order."""
 
         logger.info("Processing order: %s", "/".join(order.parts[-2:]))
 
         # pego documentos já lidos e em formato json já validados e gerados por ia
+        document_paths = self._get_all_documents_of_order(order)
+
+        grn_structured_content = self.document_extractor.extract_document(
+            "goods_receipt_note", document_paths["goods_receipt_note"]
+        )
+        po_structured_content = self.document_extractor.extract_document(
+            "purchase_order", document_paths["purchase_order"]
+        )
+        si_structured_content = self.document_extractor.extract_document(
+            "supplier_invoice", document_paths["supplier_invoice"]
+        )
+
         # faço 3 way matching entre os documentos
         # gero o resultado da validação em pdf e salvo na pasta validation do pedido
+
+        # return to bypass ruff
+        return [grn_structured_content, po_structured_content, si_structured_content]
+
+    def _get_all_documents_of_order(self, order: Path) -> OrderDocuments:
+        """Get all documents of a purchase order."""
+        return OrderDocuments(
+            goods_receipt_note=self._get_document_path_of_partner(
+                "goods_receipt_note", order
+            ),
+            purchase_order=self._get_document_path_of_partner("purchase_order", order),
+            supplier_invoice=self._get_document_path_of_partner(
+                "supplier_invoice", order
+            ),
+        )

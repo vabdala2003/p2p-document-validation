@@ -1,1 +1,0 @@
-Novara Wholesale | Intelligent Procure-to-Pay Automation
