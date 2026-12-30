@@ -67,6 +67,32 @@ def test_processes_complete_orders_independently(tmp_path, monkeypatch):
         validate_order.assert_any_call(order)
 
 
+def test_process_keeps_all_errors_when_report_fails(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEBUG", "false")
+    for name in ("PO_1", "PO_2"):
+        order = tmp_path / "partners" / "acme" / name
+        order.mkdir(parents=True)
+        for kind in VALID_DOCUMENTS:
+            (order / f"{kind}.pdf").touch()
+    processor = P2PProcessor(tmp_path)
+    with (
+        patch.object(
+            processor.document_extractor,
+            "extract_document",
+            side_effect=ValueError("OCR"),
+        ),
+        patch(
+            "src.services.p2p_processor.write_report", side_effect=OSError("disk full")
+        ),
+        pytest.raises(ProcessorError, match="disk full"),
+    ):
+        processor.process()
+    assert len(processor.audits) == 2
+    for audit in processor.audits.values():
+        assert sum("OCR" in issue for issue in audit.failures) == 3
+        assert "disk full" in audit.failures[-1]
+
+
 def test_debug_multiple_filters_skip_incomplete_and_warn_only_missing(
     tmp_path, monkeypatch, caplog
 ):

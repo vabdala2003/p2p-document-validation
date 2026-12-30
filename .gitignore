@@ -62,3 +62,5 @@ src/validation_workspace
 validation_workspace/
 logs/
 .codex/
+credentials.json
+token.json

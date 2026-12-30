@@ -77,10 +77,14 @@ def test_order_report(tmp_path, validator, case, caplog):
             assert "OCR <failed> & stopped" in output
         elif case == "mismatch":
             assert "values differ" in output
-            assert "SI='EUR'" in output
+            assert "SI='EUR'" in caplog.text
+            assert "EUR" in text
             assert "950.00" in output
         else:
-            assert "Matched A unit_price" in output
+            assert "Matched A unit_price" in caplog.text
+            assert "Unit price" in text
+            assert "500.00" in text
+            assert "Extracting" not in text
 
 
 def test_reports_all_mismatches(validator):

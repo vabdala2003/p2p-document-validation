@@ -1,10 +1,54 @@
 from unittest.mock import patch
 
+import pytest
+
 import main
 from src.exceptions import EnvironmentValidationError, IntegrationError
+from src.services.documents_validator import ValidationAudit
 
 
-def test_main_returns_zero_when_validation_succeeds():
+@pytest.fixture(autouse=True)
+def mailbox(monkeypatch):
+    monkeypatch.setenv("GMAIL_TO", "test@example.com")
+    with patch("main.send_email") as send:
+        yield send
+
+
+@pytest.mark.parametrize(
+    ("failed", "status"),
+    [
+        (0, "Todos os pedidos aprovados"),
+        (1, "Falha parcial"),
+        (2, "Todos os pedidos falharam"),
+    ],
+)
+def test_summary(mailbox, failed, status):
+    def validate(audits):
+        for n in range(2):
+            audit = ValidationAudit(f"acme/PO_{n}")
+            audit.files["purchase_order"] = f"order_{n}.pdf"
+            if n < failed:
+                audit.fail(f"Erro de quantidade {n}")
+                audit.fail(f"Erro de preço {n}")
+            audits.append(audit)
+
+    with (
+        patch("main.configure_logging"),
+        patch("main.validate_environment"),
+        patch("main._run_validation", side_effect=validate),
+    ):
+        assert main.main() == 0
+    mailbox.assert_called_once()
+    recipient, subject, body = mailbox.call_args.args
+    assert recipient == "test@example.com"
+    assert status in subject
+    for n in range(2):
+        assert f"acme/PO_{n}" in body and f"order_{n}.pdf" in body
+        assert (f"Erro de quantidade {n}" in body) == (n < failed)
+        assert (f"Erro de preço {n}" in body) == (n < failed)
+
+
+def test_main_returns_zero_when_validation_succeeds(mailbox):
     """Check that a successful validation run returns exit code zero."""
     with (
         patch("main.configure_logging") as configure_logging,
@@ -16,7 +60,8 @@ def test_main_returns_zero_when_validation_succeeds():
     assert result == 0
     configure_logging.assert_called_once_with()
     validate_environment.assert_called_once_with()
-    run_validation.assert_called_once_with()
+    run_validation.assert_called_once_with([])
+    assert "Nenhum pedido" in mailbox.call_args.args[1]
 
 
 def test_main_returns_one_when_environment_is_invalid():
@@ -35,7 +80,7 @@ def test_main_returns_one_when_environment_is_invalid():
     validate_environment.assert_called_once_with()
 
 
-def test_main_returns_one_when_validation_fails():
+def test_main_returns_one_when_validation_fails(mailbox):
     """Check that an integration failure produces exit code one."""
     with (
         patch("main.configure_logging"),
@@ -49,7 +94,8 @@ def test_main_returns_one_when_validation_fails():
         result = main.main()
 
     assert result == 1
-    run_validation.assert_called_once_with()
+    run_validation.assert_called_once_with([])
+    assert "IntegrationError" in mailbox.call_args.args[2]
 
 
 def test_run_validation_downloads_ready_orders(monkeypatch):

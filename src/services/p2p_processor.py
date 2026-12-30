@@ -41,18 +41,30 @@ class P2PProcessor:
         """Set the workspace root and share one document extractor across orders."""
         self.workspace = Path(workspace)
         self.document_extractor = DocumentExtractor()
+        self.audits: dict[Path, ValidationAudit] = {}
 
     def process(self):
         """Process up to five orders concurrently and propagate worker exceptions."""
         orders = self.get_orders_ready_for_validation()
 
+        self.audits = {
+            order: ValidationAudit("/".join(order.parts[-2:])) for order in orders
+        }
         if not orders:
             return
 
         with ThreadPoolExecutor(max_workers=min(len(orders), 5)) as executor:
             futures = [executor.submit(self.validate_order, order) for order in orders]
-            for future in futures:
-                future.result()
+            first_error = None
+            for order, future in zip(orders, futures, strict=True):
+                try:
+                    future.result()
+                except Exception as error:
+                    self.audits[order].fail(f"{type(error).__name__}: {error}")
+                    if first_error is None:
+                        first_error = error
+            if first_error is not None:
+                raise first_error
 
     def get_orders_ready_for_validation(self) -> list[Path]:
         """Apply debug filters and report an empty queue as an error outside debug
@@ -136,13 +148,14 @@ class P2PProcessor:
 
     def validate_order(self, order: Path) -> bool:
         """Record each document failure and publish one report for this order."""
-        audit = ValidationAudit("/".join(order.parts[-2:]))
+        audit = self.audits.get(order) or ValidationAudit("/".join(order.parts[-2:]))
         audit.record("Locating required documents")
         paths = {}
         contents = {}
         for kind in VALID_DOCUMENTS:
             try:
                 paths[kind] = self._get_document_path_of_partner(kind, order)
+                audit.files[kind] = paths[kind].name
                 audit.record(f"{kind}: {paths[kind].name}")
             except Exception as error:
                 audit.fail(f"Locating {kind}: {type(error).__name__}: {error}")
@@ -184,7 +197,7 @@ class P2PProcessor:
         except Exception as error:
             logger.exception("[%s] Could not write report", audit.order)
             raise ProcessorError(
-                f"Cannot write validation report for {order}"
+                f"Cannot write validation report for {audit.order}: {error}"
             ) from error
         logger.info("[%s] Report saved to %s", audit.order, report)
         return not audit.failures

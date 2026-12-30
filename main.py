@@ -1,14 +1,18 @@
 import logging
 import os
 import sys
+from datetime import datetime
 
 from dotenv import load_dotenv
 
 from src.config.debug import debug_enabled, debug_values
 from src.config.env_validation import validate_environment
 from src.config.log_config import configure_logging, from_now_filehandler
-from src.exceptions import EnvironmentValidationError, IntegrationError
+from src.exceptions import EnvironmentValidationError, IntegrationError, ProcessorError
 from src.integrations.aws_client import AWSClient
+from src.integrations.gmail import send_email
+from src.services.documents_validator import ValidationAudit
+from src.services.execution_summary import execution_summary
 from src.services.p2p_bucket import P2PBucket
 from src.services.p2p_processor import P2PProcessor
 
@@ -25,6 +29,9 @@ def main() -> int:
     """
 
     configure_logging()
+    started = datetime.now().astimezone()
+    audits: list[ValidationAudit] = []
+    error = ""
 
     try:
         if os.getenv("DEBUG", "false").strip().lower() == "true":
@@ -32,20 +39,35 @@ def main() -> int:
         logger.info("Starting Novara's P2P validation automation")
 
         validate_environment()
-        _run_validation()
+        _run_validation(audits)
 
-    except EnvironmentValidationError:
-        logger.exception("Environment validation failed. Exiting the application.")
+    except Exception as exc:
+        error = f"{type(exc).__name__}: {exc}"
+        logger.exception("Validation workflow failed.")
+        if not isinstance(
+            exc, (EnvironmentValidationError, IntegrationError, ProcessorError)
+        ):
+            raise
         return 1
-    except IntegrationError:
-        logger.exception("Validation workflow failed. Exiting the application.")
-        return 1
+    finally:
+        recipient = os.getenv("GMAIL_TO", "").strip()
+        if recipient:
+            try:
+                send_email(recipient, *execution_summary(audits, started, error))
+                logger.info("Executive summary sent via Gmail.")
+            except Exception:
+                logger.exception("Failed to send executive summary via Gmail.")
+        else:
+            logger.warning("GMAIL_TO is empty. Executive summary skipped.")
 
-    logger.info("Novara's P2P validation automation has run successfully.")
+    logger.info(
+        "Validation finished with %d failed orders.",
+        sum(bool(a.failures) for a in audits),
+    )
     return 0
 
 
-def _run_validation() -> None:
+def _run_validation(audits: list[ValidationAudit] | None = None) -> None:
     """Reset the workspace, apply debug filters and process ready orders from S3."""
     debug_partners = debug_values("DEBUG_PARTNER")
     debug_orders = debug_values("DEBUG_PO")
@@ -110,7 +132,12 @@ def _run_validation() -> None:
 
     bucket.get_validation_files(ready_orders)
 
-    P2PProcessor().process()
+    processor = P2PProcessor()
+    try:
+        processor.process()
+    finally:
+        if audits is not None:
+            audits.extend(processor.audits.values())
 
     # bucket.upload_validation_results()
 

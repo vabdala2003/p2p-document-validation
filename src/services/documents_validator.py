@@ -26,15 +26,27 @@ def _parse_amount(value: str | None) -> Decimal | None:
 
 
 @dataclass
+class Comparison:
+    """Preserve the original document values alongside the validation outcome."""
+
+    values: dict[str, object]
+    reason: str = ""
+
+
+@dataclass
 class ValidationAudit:
     """Keep one order's checks isolated from concurrent validation runs."""
 
     order: str
     failures: list[str] = field(default_factory=list)
     steps: list[str] = field(default_factory=list)
+    files: dict[str, str] = field(default_factory=dict)
+    summaries: dict[str, str] = field(default_factory=dict)
+    references: dict[str, Comparison] = field(default_factory=dict)
+    items: dict[str, dict[str, Comparison]] = field(default_factory=dict)
 
     def record(self, message: str) -> None:
-        """Keep the same step in the report and the application log."""
+        """Keep technical steps available for troubleshooting."""
         self.steps.append(message)
         logging.getLogger(__name__).info("[%s] %s", self.order, message)
 
@@ -45,16 +57,34 @@ class ValidationAudit:
 
 
 def _check_match(
-    audit: ValidationAudit, field: str, *, monetary: bool = False, **values: object
+    audit: ValidationAudit,
+    field: str,
+    *,
+    sku: str | None = None,
+    monetary: bool = False,
+    **values: object,
 ) -> None:
     """Record the named values when any is missing or the values disagree."""
+    comparison = Comparison(values)
+    if sku is None:
+        audit.references[field] = comparison
+    else:
+        audit.items.setdefault(sku, {})[field] = comparison
+        field = f"{sku} {field}"
     details = ", ".join(f"{name}={value!r}" for name, value in values.items())
     if monetary:
         values = {name: _parse_amount(str(value)) for name, value in values.items()}
     if any(value in (None, "") for value in values.values()):
-        audit.fail(f"{field}: missing or invalid value | {details}")
+        comparison.reason = "missing or invalid value"
     elif len(set(values.values())) != 1:
-        audit.fail(f"{field}: values differ | {details}")
+        comparison.reason = "values differ"
+    if comparison.reason:
+        message = f"{field}: {comparison.reason} | {details}"
+        label = field.removeprefix(f"{sku} ") if sku is not None else field
+        label = label.replace("_", " ").capitalize().replace(" id", " ID")
+        prefix = f"{sku}  /  " if sku is not None else ""
+        audit.summaries[message] = f"{prefix}{label}: {comparison.reason}."
+        audit.fail(message)
     else:
         audit.record(f"Matched {field} | {details}")
 
@@ -167,7 +197,8 @@ def _validate_quantities(
     """
     _check_match(
         audit,
-        f"{sku} quantity",
+        "quantity",
+        sku=sku,
         PO_ordered=ordered.get("ordered_quantity"),
         GRN_ordered=received.get("ordered_quantity"),
         GRN_received=received.get("received_quantity"),
@@ -175,6 +206,9 @@ def _validate_quantities(
         SI_invoiced=invoiced.get("invoiced_quantity"),
     )
     rejected = received.get("rejected_quantity")
+    audit.items[sku]["rejected"] = Comparison(
+        {"GRN": rejected}, "expected zero" if rejected != 0 else ""
+    )
     if rejected != 0:
         audit.fail(f"{sku} rejected_quantity: GRN={rejected}, expected 0")
     else:
@@ -188,7 +222,8 @@ def _validate_prices(
     for field_name in ("unit_price", "line_total"):
         _check_match(
             audit,
-            f"{sku} {field_name}",
+            field_name,
+            sku=sku,
             monetary=True,
             PO=ordered.get(field_name),
             SI=invoiced.get(field_name),
