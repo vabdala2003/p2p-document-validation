@@ -13,6 +13,7 @@ from PIL import Image
 from pypdf import PdfReader
 
 from src.exceptions import ProcessorError
+from src.integrations.llm_client import extract_document
 from src.models.documents import DocumentKind
 from src.services.image_preprocessing import load_bgr, prepare_for_ocr
 
@@ -176,4 +177,4 @@ class DocumentExtractor:
     def _parse_document_with_ai(
         self, document_kind: DocumentKind, document_content: str
     ) -> dict:
-        raise NotImplementedError("AI document parsing is not implemented yet.")
+        return extract_document(document_content, document_kind)
