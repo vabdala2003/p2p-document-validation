@@ -5,6 +5,7 @@ from src.exceptions import EnvironmentValidationError, IntegrationError
 
 
 def test_main_returns_zero_when_validation_succeeds():
+    """Check that a successful validation run returns exit code zero."""
     with (
         patch("main.configure_logging") as configure_logging,
         patch("main.validate_environment") as validate_environment,
@@ -19,6 +20,7 @@ def test_main_returns_zero_when_validation_succeeds():
 
 
 def test_main_returns_one_when_environment_is_invalid():
+    """Check that invalid configuration produces exit code one."""
     with (
         patch("main.configure_logging"),
         patch(
@@ -34,6 +36,7 @@ def test_main_returns_one_when_environment_is_invalid():
 
 
 def test_main_returns_one_when_validation_fails():
+    """Check that an integration failure produces exit code one."""
     with (
         patch("main.configure_logging"),
         patch("main.validate_environment"),
@@ -50,6 +53,7 @@ def test_main_returns_one_when_validation_fails():
 
 
 def test_run_validation_downloads_ready_orders(monkeypatch):
+    """Verify that the workflow downloads orders identified as ready."""
     monkeypatch.setenv("BUCKET_NAME", "bucket")
     monkeypatch.setenv("PARTNERS", "acme")
     monkeypatch.setenv("DEBUG", "false")
@@ -67,6 +71,7 @@ def test_run_validation_downloads_ready_orders(monkeypatch):
 
 
 def test_run_validation_skips_download_when_no_orders_are_ready(monkeypatch):
+    """Skip file downloads when the bucket has no ready orders."""
     monkeypatch.setenv("BUCKET_NAME", "bucket")
     monkeypatch.setenv("PARTNERS", "acme")
     with patch("main.P2PBucket") as bucket_class, patch("main.AWSClient"):
@@ -79,6 +84,7 @@ def test_run_validation_skips_download_when_no_orders_are_ready(monkeypatch):
 
 
 def test_debug_filters_partner_and_order(monkeypatch):
+    """Limit the workflow to the partner and order selected for debugging."""
     monkeypatch.setenv("BUCKET_NAME", "bucket")
     monkeypatch.setenv("PARTNERS", "acme,beta")
     monkeypatch.setenv("DEBUG", "true")
@@ -104,6 +110,7 @@ def test_debug_filters_partner_and_order(monkeypatch):
 
 
 def test_debug_filters_ignored_when_disabled(monkeypatch):
+    """Ignore configured debug filters during a normal run."""
     monkeypatch.setenv("BUCKET_NAME", "bucket")
     monkeypatch.setenv("PARTNERS", "acme,beta")
     monkeypatch.setenv("DEBUG", "false")
@@ -124,6 +131,7 @@ def test_debug_filters_ignored_when_disabled(monkeypatch):
 
 
 def test_multiple_debug_filters_warn_for_missing_values(monkeypatch, caplog):
+    """Warn about missing debug selections while processing available matches."""
     monkeypatch.setenv("BUCKET_NAME", "bucket")
     monkeypatch.setenv("PARTNERS", "acme,beta")
     monkeypatch.setenv("DEBUG", "true")

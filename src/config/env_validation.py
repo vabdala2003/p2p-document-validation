@@ -13,11 +13,7 @@ REQUIRED_ENV_VARS: tuple[str, ...] = ("BUCKET_NAME", "PARTNERS")
 def validate_environment(
     required_variables: Sequence[str] = REQUIRED_ENV_VARS,
 ) -> None:
-    """Validate that all required environment variables are present and non-empty.
-
-    Raises:
-        EnvironmentValidationError: If any required variable is missing or blank.
-    """
+    """Check required settings and enforce numeric PO identifiers in debug mode."""
 
     missing_variables = [
         variable

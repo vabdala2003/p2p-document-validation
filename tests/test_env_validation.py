@@ -5,6 +5,7 @@ from src.exceptions import EnvironmentValidationError
 
 
 def test_requires_partners(monkeypatch):
+    """Reject an environment without configured partners."""
     monkeypatch.setenv("BUCKET_NAME", "bucket")
     monkeypatch.delenv("PARTNERS", raising=False)
     with pytest.raises(EnvironmentValidationError, match="PARTNERS"):
@@ -12,6 +13,7 @@ def test_requires_partners(monkeypatch):
 
 
 def test_debug_requires_order(monkeypatch):
+    """Require an order filter when debug mode is active."""
     monkeypatch.setenv("BUCKET_NAME", "bucket")
     monkeypatch.setenv("PARTNERS", "acme")
     monkeypatch.setenv("DEBUG", "true")
@@ -28,6 +30,7 @@ def test_debug_requires_order(monkeypatch):
     ],
 )
 def test_rejects_invalid_debug_filters(monkeypatch, partner, order, message):
+    """Reject debug order filters that do not follow the PO naming convention."""
     monkeypatch.setenv("BUCKET_NAME", "bucket")
     monkeypatch.setenv("PARTNERS", "acme,beta")
     monkeypatch.setenv("DEBUG", "true")

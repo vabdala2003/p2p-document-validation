@@ -17,12 +17,7 @@ class AWSClient:
     """
 
     def check_connection(self) -> bool:
-        """
-        Check the connection to AWS by listing S3 buckets.
-
-        Raises:
-            AWSConnectionError: If the connection check fails.
-        """
+        """List S3 buckets to verify access and raise AWSConnectionError on failure."""
         try:
             s3 = boto3.client("s3")
             s3.list_buckets()

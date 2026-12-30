@@ -20,7 +20,9 @@ logger = logging.getLogger(__name__)
 
 
 def main() -> int:
-    """Start the Novara Wholesale document validation service."""
+    """Run validation and return 1 for configuration or integration failures, 0 on
+    success.
+    """
 
     configure_logging()
 
@@ -44,6 +46,7 @@ def main() -> int:
 
 
 def _run_validation() -> None:
+    """Reset the workspace, apply debug filters and process ready orders from S3."""
     debug_partners = debug_values("DEBUG_PARTNER")
     debug_orders = debug_values("DEBUG_PO")
     configured_partners = [

@@ -5,6 +5,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from src.config.debug import debug_enabled, debug_values
 from src.exceptions import P2PBucketError
 from src.integrations.s3_storage import Document, S3Storage
+from src.services.validation_report import is_validation_report
 from src.services.validation_workspace import ValidationWorkspace
 
 logger = logging.getLogger(__name__)
@@ -17,12 +18,14 @@ REQUIRED_DOCUMENT_PREFIXES = (
 
 
 def process_partners_names(partners_names: str) -> list[str]:
+    """Split comma-separated partner names, removing spaces and empty entries."""
     return [
         name for part in partners_names.split(",") if (name := part.replace(" ", ""))
     ]
 
 
 def _order_name(key: str, prefix: str) -> str | None:
+    """Extract a numeric PO folder directly beneath the specified partner prefix."""
     if not key.startswith(prefix):
         return None
     parts = key[len(prefix) :].split("/")
@@ -35,13 +38,16 @@ def _order_name(key: str, prefix: str) -> str | None:
 class P2PBucket:
 
     def __init__(self, bucket_name: str, partners_names: str):
+        """Set up bucket access and a local workspace for the configured partners."""
         self.bucket_name = bucket_name
         self.partners_name = process_partners_names(partners_names)
         self.storage = S3Storage(bucket_name)
         self.workspace = ValidationWorkspace()
 
     def check_create_expected_folders(self) -> None:
-        """Prepare partner folders and validation folders for existing orders."""
+        """Prepare partner and order folders, wrapping storage errors in
+        P2PBucketError.
+        """
 
         try:
             for partner_name in self.partners_name:
@@ -53,6 +59,9 @@ class P2PBucket:
             ) from error
 
     def _prepare_partner_folders(self, partner_name: str) -> None:
+        """Create rejection folders and prepare validation paths for selected existing
+        orders.
+        """
         prefix = f"partners/{partner_name}/"
         self.storage.ensure_folder(prefix)
         self.storage.ensure_folder(f"{prefix}_processed/rejected/")
@@ -80,7 +89,7 @@ class P2PBucket:
             self.workspace.prepare_order(f"{prefix}{folder}/")
 
     def find_orders_ready_for_validation(self) -> list[str]:
-        """Return the S3 prefixes of complete, unprocessed purchase orders."""
+        """List S3 order prefixes with all required documents and no validation report."""
         ready_orders = []
         try:
             for partner_name in self.partners_name:
@@ -94,8 +103,8 @@ class P2PBucket:
                     order_prefix = f"{prefix}{order}/"
                     names = [doc["Key"][len(order_prefix) :] for doc in documents]
                     has_report = any(
-                        name.startswith("validation/p2p_validation_report_")
-                        and name.lower().endswith(".pdf")
+                        name.startswith("validation/")
+                        and is_validation_report(name.removeprefix("validation/"))
                         for name in names
                     )
                     if not has_report and all(
@@ -113,7 +122,9 @@ class P2PBucket:
         return ready_orders
 
     def get_validation_files(self, order_prefixes: list[str]) -> None:
-        """Download ready orders while preserving their S3 paths."""
+        """Mirror order files locally, skipping S3 folder markers and preserving
+        subfolders.
+        """
         try:
             for order_prefix in order_prefixes:
                 for document in self.storage.list_objects(order_prefix):
@@ -129,8 +140,9 @@ class P2PBucket:
             raise P2PBucketError("Failed to download validation files") from error
 
     def reset_validation_workspace(self) -> None:
-        """Clear the local validation workspace."""
+        """Remove the previous local run and recreate the workspace root."""
         self.workspace.reset()
 
     def upload_validation_results(self) -> None:
+        """Raise NotImplementedError until validation result uploads are supported."""
         raise NotImplementedError("Uploading validation results is not implemented")

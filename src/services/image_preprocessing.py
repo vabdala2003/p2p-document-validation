@@ -4,6 +4,9 @@ from PIL import Image, ImageOps
 
 
 def load_bgr(image: Image.Image) -> np.ndarray:
+    """Apply EXIF orientation and flatten transparency onto white before BGR
+    conversion.
+    """
     image = ImageOps.exif_transpose(image)
     if image.has_transparency_data:
         background = Image.new("RGBA", image.size, "white")
@@ -13,6 +16,7 @@ def load_bgr(image: Image.Image) -> np.ndarray:
 
 def _skew_angle(gray: np.ndarray) -> float:
     # Estimate text row alignment on a small copy, keeping OCR at full resolution.
+    """Estimate the rotation that aligns text rows, returning zero for weak evidence."""
     scale = min(1.0, 1000 / max(gray.shape))
     if scale < 1:
         gray = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
@@ -25,6 +29,9 @@ def _skew_angle(gray: np.ndarray) -> float:
 
     def score(angle: float) -> float:
         # Aligned rows concentrate more foreground pixels on the same scanlines.
+        """Score a candidate angle by how tightly ink pixels cluster into horizontal
+        rows.
+        """
         rows = np.rint(y - x * np.tan(np.radians(angle))).astype(int)
         histogram = np.bincount(rows - rows.min()).astype(float)
         return float(histogram @ histogram)
@@ -37,6 +44,7 @@ def _skew_angle(gray: np.ndarray) -> float:
 
 
 def prepare_for_ocr(bgr: np.ndarray) -> np.ndarray:
+    """Stretch contrast and correct skew on an expanded canvas before BGR conversion."""
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
     # Limit contrast stretching to scans with a narrow intensity range.
     low, high = np.percentile(gray, [1, 99])

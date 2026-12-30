@@ -16,3 +16,12 @@ class P2PBucketError(IntegrationError):
 
 class ProcessorError(Exception):
     """Raised when document processing cannot proceed."""
+
+
+class DocumentsValidationError(Exception):
+    """All mismatches found in a single purchase order."""
+
+    def __init__(self, issues: list[str]):
+        """Keep each mismatch for reporting and combine them into one error message."""
+        self.issues = tuple(issues)
+        super().__init__("; ".join(issues))

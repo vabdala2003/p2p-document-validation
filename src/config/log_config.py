@@ -15,6 +15,7 @@ LOGS_DIR = Path("logs")
 
 
 def _get_log_format() -> str:
+    """Prefix log entries with a debug marker when DEBUG is enabled."""
     debug_enabled = os.getenv("DEBUG", "false").strip().lower() == "true"
     if debug_enabled:
         return f"[DEBUG MODE] {LOG_FORMAT}"
@@ -22,7 +23,7 @@ def _get_log_format() -> str:
 
 
 def file_handler_is_configured() -> bool:
-    """Return whether the root logger already has a file handler."""
+    """Check whether the root logger already writes to a file."""
 
     root_logger = logging.getLogger()
     return any(
@@ -31,7 +32,7 @@ def file_handler_is_configured() -> bool:
 
 
 def configure_logging(level: int = logging.INFO) -> logging.Logger:
-    """Configure application logging with a stream handler and return the root logger."""
+    """Replace root handlers with a console stream at the requested log level."""
 
     logging.basicConfig(
         level=level,
@@ -45,7 +46,7 @@ def configure_logging(level: int = logging.INFO) -> logging.Logger:
 
 
 def from_now_filehandler(level: int = logging.INFO) -> logging.Logger:
-    """Add a timestamped file handler to the current logging configuration."""
+    """Send subsequent logs to both the console and a timestamped UTF-8 file."""
 
     LOGS_DIR.mkdir(parents=True, exist_ok=True)
 

@@ -8,10 +8,12 @@ from src.services.validation_workspace import ValidationWorkspace
 
 @pytest.fixture(autouse=True)
 def disable_debug_by_default(monkeypatch):
+    """Disable debug filtering unless a bucket test explicitly enables it."""
     monkeypatch.setenv("DEBUG", "false")
 
 
 def test_process_partners_names_removes_spaces():
+    """Verify that spaces are removed from configured partner names."""
     assert p2p_bucket.process_partners_names(" acme, beta ,gamma ") == [
         "acme",
         "beta",
@@ -21,6 +23,7 @@ def test_process_partners_names_removes_spaces():
 
 
 def test_creates_validation_only_for_existing_orders_without_it(tmp_path):
+    """Add validation folders only to existing orders that lack them."""
     storage = Mock(spec=p2p_bucket.S3Storage)
     storage.list_objects.return_value = [
         {"Key": "partners/acme/PO_1/order.pdf"},
@@ -48,6 +51,7 @@ def test_creates_validation_only_for_existing_orders_without_it(tmp_path):
 
 
 def test_creates_partner_folder_without_creating_a_purchase_order(tmp_path):
+    """Ensure that preparing a new partner does not create a fictitious order."""
     storage = Mock(spec=p2p_bucket.S3Storage)
     storage.list_objects.return_value = []
     bucket = p2p_bucket.P2PBucket.__new__(p2p_bucket.P2PBucket)
@@ -64,6 +68,7 @@ def test_creates_partner_folder_without_creating_a_purchase_order(tmp_path):
 
 
 def test_debug_prepares_only_selected_orders(tmp_path, monkeypatch):
+    """Restrict folder preparation to orders selected by the debug filter."""
     monkeypatch.setenv("DEBUG", "true")
     monkeypatch.setenv("DEBUG_PO", "PO_1")
     storage = Mock(spec=p2p_bucket.S3Storage)
@@ -88,6 +93,7 @@ def test_debug_prepares_only_selected_orders(tmp_path, monkeypatch):
 
 
 def test_ready_orders_and_workspace_preserve_bucket_structure(tmp_path):
+    """Verify that ready orders retain their bucket hierarchy after download."""
     storage = Mock(spec=p2p_bucket.S3Storage)
     keys = [
         "partners/acme/PO_1/purchase_order.pdf",
@@ -115,6 +121,7 @@ def test_ready_orders_and_workspace_preserve_bucket_structure(tmp_path):
 
 
 def test_download_rejects_unsafe_s3_key(tmp_path):
+    """Reject unsafe object keys before downloading to the local workspace."""
     storage = Mock(spec=p2p_bucket.S3Storage)
     storage.list_objects.return_value = [
         {"Key": "partners/acme/PO_1/../../../../outside"}

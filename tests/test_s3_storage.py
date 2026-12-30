@@ -6,6 +6,7 @@ from src.integrations.s3_storage import S3Storage
 
 @patch("src.integrations.s3_storage.boto3.client")
 def test_list_objects_follows_pagination(boto_client):
+    """Follow continuation tokens and combine objects from each S3 response."""
     client = boto_client.return_value
     client.list_objects_v2.side_effect = [
         {
@@ -32,6 +33,7 @@ def test_list_objects_follows_pagination(boto_client):
 
 @patch("src.integrations.s3_storage.boto3.client")
 def test_download_file_delegates_to_boto_client(boto_client):
+    """Pass the configured bucket, key and destination filename to the S3 client."""
     storage = S3Storage("bucket")
     local_path = Path("validation_workspace/file.pdf")
 

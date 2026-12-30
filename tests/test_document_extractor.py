@@ -14,6 +14,7 @@ from src.services.image_preprocessing import _skew_angle, load_bgr, prepare_for_
 
 @pytest.mark.parametrize("angle", [-7, 0, 5])
 def test_deskew_low_contrast(angle, tmp_path):
+    """Check that deskewing restores contrast and keeps tilted digits readable."""
     image = Image.new("RGB", (800, 350), "#eeeeee")
     draw = ImageDraw.Draw(image)
     for y in range(40, 300, 60):
@@ -35,6 +36,7 @@ def test_deskew_low_contrast(angle, tmp_path):
 
 
 def test_transparent_image_with_exif():
+    """Verify that EXIF rotation is applied and transparent pixels become white."""
     image = Image.new("RGBA", (20, 30), (0, 0, 0, 0))
     image.getexif()[274] = 6
     result = load_bgr(image)
@@ -43,6 +45,7 @@ def test_transparent_image_with_exif():
 
 
 def test_read_xlsx(tmp_path):
+    """Check that sheet titles, row boundaries and empty cells survive extraction."""
     path = tmp_path / "order.XLSX"
     workbook = Workbook()
     items = workbook.active
@@ -60,6 +63,7 @@ def test_read_xlsx(tmp_path):
 
 
 def test_read_sample_pdfs():
+    """Require nonblank text from every sample PDF."""
     samples = list((Path(__file__).parents[1] / "example_data").rglob("*.pdf"))
     assert samples
     for path in samples:
@@ -128,6 +132,7 @@ def test_read_sample_pdfs():
     ],
 )
 def test_ocr_table_rows(filename, items):
+    """Verify that OCR preserves table headers and associates each SKU with its values."""
     path = next((Path(__file__).parents[1] / "example_data").rglob(filename))
     lines = DocumentExtractor()._read_document_content(path).splitlines()
     header = "SKU\tDescription\tQty\tUnit price\tLine total"
@@ -140,6 +145,7 @@ def test_ocr_table_rows(filename, items):
 
 
 def test_sample_orders():
+    """Check sample order identifiers and the expected number of columns per row."""
     samples = Path(__file__).parents[1] / "example_data"
     extractor = DocumentExtractor()
     csv_path = next(samples.rglob("purchase_order_20261103.csv"))
@@ -150,6 +156,7 @@ def test_sample_orders():
 
 
 def test_scanned_pdf(tmp_path):
+    """Verify that OCR recovers digits from an image-only PDF."""
     path = tmp_path / "scan.pdf"
     image = Image.new("RGB", (700, 160), "white")
     ImageDraw.Draw(image).text(
@@ -160,6 +167,7 @@ def test_scanned_pdf(tmp_path):
 
 
 def test_pdf_without_text(tmp_path):
+    """Require a processing error when OCR also finds no text in a PDF."""
     path = tmp_path / "blank.pdf"
     writer = PdfWriter()
     writer.add_blank_page(width=300, height=300)
@@ -169,6 +177,7 @@ def test_pdf_without_text(tmp_path):
 
 
 def test_ocr_unavailable(tmp_path):
+    """Check that OCR engine failures surface as processing errors."""
     path = tmp_path / "invoice.jpg"
     Image.new("RGB", (100, 100)).save(path)
     with patch("src.services.document_extractor._get_ocr_engine", side_effect=OSError):
@@ -178,6 +187,9 @@ def test_ocr_unavailable(tmp_path):
 
 @pytest.mark.parametrize("delimiter", [",", ";", "\t"])
 def test_csv(tmp_path, delimiter):
+    """Verify that quoted delimiters stay inside cells when CSV rows become tabular
+    text.
+    """
     path = tmp_path / "order.CSV"
     path.write_text(
         f'Item{delimiter}Preço\n"Blusa{delimiter} azul"{delimiter}19.90',
@@ -188,6 +200,7 @@ def test_csv(tmp_path, delimiter):
 
 
 def test_docx_preserves_block_order(tmp_path):
+    """Keep paragraphs and table rows in their original Word document order."""
     path = tmp_path / "order.DOCX"
     document = Document()
     document.add_paragraph("Pedido")
@@ -202,6 +215,7 @@ def test_docx_preserves_block_order(tmp_path):
 
 
 def test_read_txt(tmp_path):
+    """Verify that UTF-8 text retains accented characters."""
     path = tmp_path / "order.txt"
     path.write_text("Descrição", encoding="utf-8")
     assert DocumentExtractor()._read_document_content(path) == "Descrição"

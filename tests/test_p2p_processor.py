@@ -8,10 +8,12 @@ from src.services.p2p_processor import VALID_DOCUMENTS, P2PProcessor
 
 @pytest.fixture(autouse=True)
 def disable_debug_by_default(monkeypatch):
+    """Disable debug filtering unless a processor test explicitly enables it."""
     monkeypatch.setenv("DEBUG", "false")
 
 
 def test_debug_selects_only_configured_order_and_partner(tmp_path, monkeypatch):
+    """Return only the local order matching both debug filters."""
     monkeypatch.setenv("DEBUG", "true")
     monkeypatch.setenv("DEBUG_PARTNER", "acme")
     monkeypatch.setenv("DEBUG_PO", "PO_2")
@@ -26,6 +28,7 @@ def test_debug_selects_only_configured_order_and_partner(tmp_path, monkeypatch):
 
 
 def test_debug_requires_order(tmp_path, monkeypatch):
+    """Reject local debug processing without a selected purchase order."""
     monkeypatch.setenv("DEBUG", "true")
     monkeypatch.delenv("DEBUG_PO", raising=False)
     with pytest.raises(ProcessorError, match="DEBUG_PO"):
@@ -33,6 +36,7 @@ def test_debug_requires_order(tmp_path, monkeypatch):
 
 
 def test_debug_missing_values_warn_without_raising(tmp_path, monkeypatch, caplog):
+    """Log warnings for absent debug selections without aborting discovery."""
     monkeypatch.setenv("DEBUG", "true")
     monkeypatch.setenv("DEBUG_PARTNER", "missing;other")
     monkeypatch.setenv("DEBUG_PO", "PO_1;PO_2")
@@ -42,6 +46,7 @@ def test_debug_missing_values_warn_without_raising(tmp_path, monkeypatch, caplog
 
 
 def test_processes_complete_orders_independently(tmp_path, monkeypatch):
+    """Verify that each complete order receives its own validation call."""
     orders = [
         tmp_path / "partners" / "acme" / "PO_1",
         tmp_path / "partners" / "acme" / "PO_2",
@@ -65,6 +70,7 @@ def test_processes_complete_orders_independently(tmp_path, monkeypatch):
 def test_debug_multiple_filters_skip_incomplete_and_warn_only_missing(
     tmp_path, monkeypatch, caplog
 ):
+    """Distinguish missing debug selections from existing but incomplete orders."""
     monkeypatch.setenv("DEBUG", "true")
     monkeypatch.setenv("DEBUG_PARTNER", "acme;beta;missing")
     monkeypatch.setenv("DEBUG_PO", "PO_1;PO_2;PO_9")
@@ -85,6 +91,7 @@ def test_debug_multiple_filters_skip_incomplete_and_warn_only_missing(
 
 
 def test_skips_processed_order_and_reports_empty_workspace(tmp_path):
+    """Exclude orders with reports and signal when no ready orders remain."""
     order = tmp_path / "partners" / "acme" / "PO_1"
     (order / "validation").mkdir(parents=True)
     for kind in VALID_DOCUMENTS:
@@ -95,6 +102,7 @@ def test_skips_processed_order_and_reports_empty_workspace(tmp_path):
 
 
 def test_duplicate_documents_report_names(tmp_path):
+    """Include both conflicting filenames in the duplicate document error."""
     order = tmp_path / "partners" / "acme" / "PO_1"
     order.mkdir(parents=True)
     for name in ("purchase_order_1.pdf", "purchase_order_2.pdf"):

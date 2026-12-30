@@ -14,12 +14,7 @@ MAPPED_EXTENSIONS = [
 
 
 def read_file(file_path: str | Path) -> str:
-    """
-    Reads the content of a file and returns it as a string.
-
-    Args:
-        file_path (str | Path): The path to the file to be read.
-    """
+    """Reject unsupported extensions and return an empty string for supported files."""
 
     file_extension = Path(file_path).suffix.lower()
 

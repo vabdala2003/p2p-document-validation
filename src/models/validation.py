@@ -185,7 +185,7 @@ _ALIASES = {
 
 
 def get_schema(document_type: str) -> type[BaseModel]:
-    """Resolve uma chave registrada. Não tenta adivinhar o tipo pelo conteúdo."""
+    """Resolve a document name or alias to its schema and reject unknown types."""
     key = document_type.strip().lower()
     try:
         return DOCUMENT_SCHEMAS[_ALIASES.get(key, key)]

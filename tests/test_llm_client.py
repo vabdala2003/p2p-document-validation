@@ -6,6 +6,9 @@ from src.integrations import llm_client
 
 
 def test_lazy_client_without_api_key(monkeypatch):
+    """Reject blank input before client creation and reuse the client for valid
+    requests.
+    """
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     llm_client._get_client.cache_clear()
     try:

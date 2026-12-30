@@ -11,10 +11,11 @@ class ValidationWorkspace:
     """Manage the local files used during a validation run."""
 
     def __init__(self, path: Path | str = "validation_workspace"):
+        """Store the local workspace root without creating or clearing it."""
         self.path = Path(path)
 
     def reset(self) -> None:
-        """Remove the previous run and recreate the workspace root."""
+        """Remove the previous run and recreate the root, wrapping filesystem errors."""
 
         try:
             if self.path.exists():
@@ -32,7 +33,9 @@ class ValidationWorkspace:
         logger.info("Reset local validation workspace: %s", self.path)
 
     def file_path(self, key: str) -> Path:
-        """Resolve an S3 key inside the workspace, rejecting unsafe paths."""
+        """Resolve a bucket key locally and reject unsafe components or paths outside
+        the root.
+        """
         parts = key.split("/")
         if any(
             part in ("", ".", "..") or "\\" in part or ":" in part for part in parts
@@ -45,5 +48,6 @@ class ValidationWorkspace:
         return result
 
     def prepare_order(self, order_prefix: str) -> None:
+        """Create the order's validation directory and any missing parent directories."""
         directory = self.file_path(f"{order_prefix.rstrip('/')}/validation")
         directory.mkdir(parents=True, exist_ok=True)

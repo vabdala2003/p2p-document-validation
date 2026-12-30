@@ -23,13 +23,14 @@ _ocr_lock = Lock()
 
 @cache
 def _get_ocr_engine():
+    """Load the CPU OCR engine on first use and reuse it for subsequent pages."""
     from onnxocr.onnx_paddleocr import ONNXPaddleOcr
 
     return ONNXPaddleOcr(use_gpu=False, use_angle_cls=True)
 
 
 def _row_slope(centers: np.ndarray, height: float) -> float:
-    """Find the slope shared by distant cells across multiple rows."""
+    """Estimate text tilt from the densest group of slopes between nearby boxes."""
     span = np.ptp(centers[:, 0])
     if span < 4 * height:
         return 0.0
@@ -50,6 +51,7 @@ def _row_slope(centers: np.ndarray, height: float) -> float:
 
 
 def _format_ocr_rows(detections: list) -> str:
+    """Correct for text tilt and group detections into rows with tab-separated cells."""
     if not detections:
         return ""
     boxes = np.asarray([box for box, _ in detections], dtype=float)
@@ -71,11 +73,13 @@ def _format_ocr_rows(detections: list) -> str:
 
 
 def _recognize(image: np.ndarray) -> str:
+    """Prepare a BGR image for OCR and reconstruct text rows from detected boxes."""
     results = _get_ocr_engine().ocr(prepare_for_ocr(image))
     return "\n".join(_format_ocr_rows(page) for page in results)
 
 
 def _ocr_pdf(document_path: Path) -> str:
+    """Render each PDF page for OCR and combine the recognized text in page order."""
     pages = []
     with closing(pdfium.PdfDocument(document_path)) as pdf:
         for index in range(len(pdf)):
@@ -88,11 +92,15 @@ class DocumentExtractor:
     def extract_document(
         self, document_kind: DocumentKind, document_path: Path
     ) -> dict:
+        """Read the source file and return structured fields for the requested document
+        type.
+        """
         document_content = self._read_document_content(document_path)
         document_json = self._parse_document_with_ai(document_kind, document_content)
         return document_json
 
     def _read_document_content(self, document_path: Path) -> str:
+        """Select a reader by file extension and reject unsupported formats."""
         document_extension = document_path.suffix.lower()
 
         if document_extension == ".txt":
@@ -117,6 +125,9 @@ class DocumentExtractor:
 
     @staticmethod
     def _read_xlsx(document_path: Path) -> str:
+        """Export nonempty sheets with titles and tabs that preserve empty cell
+        positions.
+        """
         sheets = []
         workbook = load_workbook(document_path, read_only=True, data_only=True)
         with closing(workbook):
@@ -131,6 +142,9 @@ class DocumentExtractor:
 
     @staticmethod
     def _read_csv(document_path: Path) -> str:
+        """Detect comma, semicolon or tab delimiters and fall back to the Excel CSV
+        dialect.
+        """
         with document_path.open(encoding="utf-8-sig", newline="") as file:
             try:
                 dialect = csv.Sniffer().sniff(file.read(8192), delimiters=",;\t")
@@ -141,6 +155,7 @@ class DocumentExtractor:
 
     @staticmethod
     def _read_pdf(document_path: Path) -> str:
+        """Read embedded text and use OCR only if the entire PDF has no readable text."""
         with PdfReader(document_path) as reader:
             pages = [page.extract_text() for page in reader.pages]
         content = "\n\n".join(pages)
@@ -150,6 +165,7 @@ class DocumentExtractor:
 
     @staticmethod
     def _read_docx(document_path: Path) -> str:
+        """Preserve paragraph and table order, separating cells with tabs."""
         lines = []
         for block in Document(document_path).iter_inner_content():
             if isinstance(block, Table):
@@ -161,6 +177,7 @@ class DocumentExtractor:
 
     @staticmethod
     def _read_with_ocr(document_path: Path) -> str:
+        """Serialize access to OCR and raise ProcessorError on failure or blank output."""
         try:
             with _ocr_lock:
                 if document_path.suffix.lower() == ".pdf":
@@ -177,4 +194,5 @@ class DocumentExtractor:
     def _parse_document_with_ai(
         self, document_kind: DocumentKind, document_content: str
     ) -> dict:
+        """Send the extracted text to the model using the requested document schema."""
         return extract_document(document_content, document_kind)

@@ -13,10 +13,12 @@ class S3Storage:
     """Low-level operations used to read and write P2P files in S3."""
 
     def __init__(self, bucket_name: str):
+        """Bind an S3 client to the bucket used for all subsequent operations."""
         self.bucket_name = bucket_name
         self.client = boto3.client("s3")
 
     def ensure_folder(self, folder_key: str) -> None:
+        """Create a folder marker only when no objects exist under the prefix."""
         response = self.client.list_objects_v2(
             Bucket=self.bucket_name,
             Prefix=folder_key,
@@ -38,6 +40,7 @@ class S3Storage:
             )
 
     def list_objects(self, prefix: str) -> list[Document]:
+        """Collect object metadata across all pages returned for an S3 prefix."""
         objects = []
         request = {"Bucket": self.bucket_name, "Prefix": prefix}
 
@@ -51,6 +54,7 @@ class S3Storage:
             request["ContinuationToken"] = response["NextContinuationToken"]
 
     def download_file(self, document_key: str, local_file_path: Path) -> None:
+        """Download one object to the caller's local path using the configured bucket."""
         self.client.download_file(
             Bucket=self.bucket_name,
             Key=document_key,

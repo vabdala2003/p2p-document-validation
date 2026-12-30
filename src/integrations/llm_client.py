@@ -8,11 +8,12 @@ from src.prompts.extraction import EXTRACTION_PROMPT
 
 @cache
 def _get_client() -> OpenAI:
+    """Create the OpenAI client on first use and reuse it across extractions."""
     return OpenAI()
 
 
 def extract_document(document_text: str, document_type: str) -> dict:
-
+    """Parse text against the document schema and reject incomplete or empty responses."""
     if not document_text.strip():
         raise ValueError("Empty document")
 

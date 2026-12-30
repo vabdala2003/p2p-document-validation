@@ -3,9 +3,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from src.config.debug import debug_enabled, debug_values
-from src.exceptions import ProcessorError
-from src.models.documents import DocumentKind, OrderDocuments
+from src.exceptions import DocumentsValidationError, ProcessorError
+from src.models.documents import DocumentKind
 from src.services.document_extractor import DocumentExtractor
+from src.services.documents_validator import DocumentsValidator, ValidationAudit
+from src.services.validation_report import is_validation_report, write_report
 
 logger = logging.getLogger(__name__)
 VALID_DOCUMENTS: tuple[DocumentKind, ...] = (
@@ -16,16 +18,16 @@ VALID_DOCUMENTS: tuple[DocumentKind, ...] = (
 
 
 def _is_order_directory(path: Path) -> bool:
+    """Recognize local order directories named PO_ followed by digits."""
     return path.is_dir() and path.name.startswith("PO_") and path.name[3:].isdigit()
 
 
 def _is_order_ready(order: Path) -> bool:
+    """Require all three document prefixes and exclude orders with a PDF report."""
     documents = [path.name.lower() for path in order.iterdir() if path.is_file()]
     validation = order / "validation"
     if validation.is_dir() and any(
-        path.is_file()
-        and path.name.startswith("p2p_validation_report_")
-        and path.suffix.lower() == ".pdf"
+        path.is_file() and is_validation_report(path.name)
         for path in validation.iterdir()
     ):
         return False
@@ -36,10 +38,12 @@ def _is_order_ready(order: Path) -> bool:
 
 class P2PProcessor:
     def __init__(self, workspace: Path | str = "validation_workspace"):
+        """Set the workspace root and share one document extractor across orders."""
         self.workspace = Path(workspace)
         self.document_extractor = DocumentExtractor()
 
     def process(self):
+        """Process up to five orders concurrently and propagate worker exceptions."""
         orders = self.get_orders_ready_for_validation()
 
         if not orders:
@@ -50,10 +54,10 @@ class P2PProcessor:
             for future in futures:
                 future.result()
 
-        breakpoint()
-
     def get_orders_ready_for_validation(self) -> list[Path]:
-        """Find complete, unprocessed orders in the local workspace."""
+        """Apply debug filters and report an empty queue as an error outside debug
+        mode.
+        """
         debug = debug_enabled()
         debug_partners = set(debug_values("DEBUG_PARTNER"))
         debug_orders = set(debug_values("DEBUG_PO"))
@@ -75,6 +79,9 @@ class P2PProcessor:
     def _find_orders(
         self, selected_partners: set[str], selected_orders: set[str]
     ) -> tuple[list[Path], set[str], set[str]]:
+        """Collect ready paths and track which selected partners and orders exist
+        locally.
+        """
         partners = self.workspace / "partners"
         orders = []
         found_partners = set()
@@ -98,13 +105,16 @@ class P2PProcessor:
 
     @staticmethod
     def _warn_missing_debug_values(partners: set[str], orders: set[str]) -> None:
+        """Log each requested partner or order absent from the local workspace."""
         for name in sorted(partners):
             logger.warning("Debug partner %s was not found in the workspace", name)
         for name in sorted(orders):
             logger.warning("Debug order %s was not found in the workspace", name)
 
     def _get_document_path_of_partner(self, document_type: str, order: Path) -> Path:
-        """Find a document by type within a single purchase order."""
+        """Resolve a unique document by filename prefix and report missing or duplicate
+        files.
+        """
         matches = (
             sorted(
                 path
@@ -124,38 +134,57 @@ class P2PProcessor:
             )
         return matches[0]
 
-    def validate_order(self, order: Path) -> list[dict]:
-        """Process each document belonging to one purchase order."""
+    def validate_order(self, order: Path) -> bool:
+        """Record each document failure and publish one report for this order."""
+        audit = ValidationAudit("/".join(order.parts[-2:]))
+        audit.record("Locating required documents")
+        paths = {}
+        contents = {}
+        for kind in VALID_DOCUMENTS:
+            try:
+                paths[kind] = self._get_document_path_of_partner(kind, order)
+                audit.record(f"{kind}: {paths[kind].name}")
+            except Exception as error:
+                audit.fail(f"Locating {kind}: {type(error).__name__}: {error}")
 
-        logger.info("Processing order: %s", "/".join(order.parts[-2:]))
+        if not audit.failures:
+            for kind, path in paths.items():
+                audit.record(f"Extracting {kind} from {path.name}")
+                try:
+                    contents[kind] = self.document_extractor.extract_document(
+                        kind, path
+                    )
+                except Exception as error:
+                    logger.exception("[%s] Extraction failed: %s", audit.order, path)
+                    audit.fail(
+                        f"Extracting {kind} ({path.name}): {type(error).__name__}: {error}"
+                    )
 
-        # pego documentos já lidos e em formato json já validados e gerados por ia
-        document_paths = self._get_all_documents_of_order(order)
+        if audit.failures:
+            audit.record(
+                "Three-way match skipped because required inputs are unavailable"
+            )
+        else:
+            try:
+                DocumentsValidator(
+                    contents["goods_receipt_note"],
+                    contents["purchase_order"],
+                    contents["supplier_invoice"],
+                ).validate(audit)
+            except DocumentsValidationError as error:
+                for issue in error.issues:
+                    if issue not in audit.failures:
+                        audit.fail(issue)
+            except Exception as error:
+                logger.exception("[%s] Three-way match failed", audit.order)
+                audit.fail(f"Three-way match: {type(error).__name__}: {error}")
 
-        grn_structured_content = self.document_extractor.extract_document(
-            "goods_receipt_note", document_paths["goods_receipt_note"]
-        )
-        po_structured_content = self.document_extractor.extract_document(
-            "purchase_order", document_paths["purchase_order"]
-        )
-        si_structured_content = self.document_extractor.extract_document(
-            "supplier_invoice", document_paths["supplier_invoice"]
-        )
-
-        # faço 3 way matching entre os documentos
-        # gero o resultado da validação em pdf e salvo na pasta validation do pedido
-
-        # return to bypass ruff
-        return [grn_structured_content, po_structured_content, si_structured_content]
-
-    def _get_all_documents_of_order(self, order: Path) -> OrderDocuments:
-        """Get all documents of a purchase order."""
-        return OrderDocuments(
-            goods_receipt_note=self._get_document_path_of_partner(
-                "goods_receipt_note", order
-            ),
-            purchase_order=self._get_document_path_of_partner("purchase_order", order),
-            supplier_invoice=self._get_document_path_of_partner(
-                "supplier_invoice", order
-            ),
-        )
+        try:
+            report = write_report(order, audit)
+        except Exception as error:
+            logger.exception("[%s] Could not write report", audit.order)
+            raise ProcessorError(
+                f"Cannot write validation report for {order}"
+            ) from error
+        logger.info("[%s] Report saved to %s", audit.order, report)
+        return not audit.failures
